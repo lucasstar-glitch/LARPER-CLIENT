@@ -5,6 +5,7 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -12,6 +13,8 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.Items;
+
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
@@ -21,11 +24,112 @@ public class LarperClient implements ClientModInitializer {
 
     private static KeyMapping openMenu;
 
-    public static boolean showFPS = true;
-    public static boolean showCoordinates = true;
+    private static final int BLUE = 0xFF2196FF;
+    private static final int WHITE = 0xFFFFFFFF;
+    private static final int MUTED = 0xFF8296B3;
+    private static final int PANEL = 0xFF101725;
+    private static final int CARD = 0xFF19263A;
+
+    private static final List<Module> MODULES = new ArrayList<>();
+
+    private static void add(
+        String name,
+        String category,
+        String description,
+        boolean implemented,
+        boolean enabled
+    ) {
+        MODULES.add(new Module(
+            name, category, description, implemented, enabled
+        ));
+    }
+
+    private static Module find(String name) {
+        for (Module m : MODULES) {
+            if (m.name.equals(name)) return m;
+        }
+        return null;
+    }
+
+    private static boolean enabled(String name) {
+        Module m = find(name);
+        return m != null && m.enabled && m.implemented;
+    }
 
     @Override
     public void onInitializeClient() {
+
+        // BASE FINDER
+        add("Storage Finder", "Base Finder",
+            "Finds storage in locally accessible areas.", false, false);
+
+        add("Chest Counter", "Base Finder",
+            "Counts locally accessible chests.", false, false);
+
+        add("Amethyst Scanner", "Base Finder",
+            "Local amethyst discovery.", false, false);
+
+        add("Chunk Analyzer", "Base Finder",
+            "Analyzes locally accessible chunks.", false, false);
+
+        // VISUALS
+        add("Block ESP", "Visuals",
+            "Highlights selected blocks in accessible areas.", false, false);
+
+        add("Chunk Borders", "Visuals",
+            "Displays chunk boundaries.", false, false);
+
+        add("Waypoints", "Visuals",
+            "Custom waypoint system.", false, false);
+
+        // PLAYER
+        add("Player Tracers", "Player",
+            "Markers for visible players.", false, false);
+
+        add("Nametags", "Player",
+            "Enhanced nametags for visible players.", false, false);
+
+        // CRYSTAL
+        add("Crystal HUD / Counter", "Crystal",
+            "Displays end crystal inventory count.", true, true);
+
+        add("Crystal Cooldown", "Crystal",
+            "Crystal cooldown information. Vanilla has no standard crystal cooldown.", false, false);
+
+        add("Crystal Range Display", "Crystal",
+            "Manual range information.", false, false);
+
+        add("Crystal Placement Helper", "Crystal",
+            "Manual placement assistance.", false, false);
+
+        add("Crystal Training Mode", "Crystal",
+            "Manual timing and training assistance.", false, false);
+
+        // MACE
+        add("Mace Status", "Mace",
+            "Detects whether a mace is held.", true, true);
+
+        add("Mace Cooldown", "Mace",
+            "Displays attack recovery.", true, true);
+
+        add("Fallhöhe-Anzeige", "Mace",
+            "Displays current fall distance.", true, true);
+
+        add("Treffer-Timing-Hilfe", "Mace",
+            "Displays attack recovery for manual training.", true, true);
+
+        add("Elytra-Status", "Mace",
+            "Displays Elytra flight status.", true, true);
+
+        add("Mace Training Mode", "Mace",
+            "Manual mace training status.", false, false);
+
+        // INVENTORY
+        add("Totem-Anzeige", "Inventory",
+            "Counts totems in your inventory.", true, true);
+
+        add("Inventarhilfe", "Inventory",
+            "Warns when no totem is available.", true, true);
 
         openMenu = KeyBindingHelper.registerKeyBinding(
             new KeyMapping(
@@ -48,30 +152,87 @@ public class LarperClient implements ClientModInitializer {
         HudElementRegistry.addLast(
             Identifier.fromNamespaceAndPath("larper_client", "hud"),
             (graphics, deltaTracker) -> {
+
                 Minecraft mc = Minecraft.getInstance();
 
                 if (mc.player == null) return;
 
-                if (showFPS) {
+                int y = 8;
+
+                if (enabled("Crystal HUD / Counter")) {
+                    int count = mc.player.getInventory()
+                        .countItem(Items.END_CRYSTAL);
+
                     graphics.drawString(
                         mc.font,
-                        "FPS: " + mc.getFps(),
-                        8, 8, 0xFF55B5FF
+                        "CRYSTALS  " + count,
+                        8, y, 0xFFB78CFF
                     );
+                    y += 12;
                 }
 
-                if (showCoordinates) {
-                    String xyz = String.format(
-                        "XYZ: %.1f, %.1f, %.1f",
-                        mc.player.getX(),
-                        mc.player.getY(),
-                        mc.player.getZ()
+                if (enabled("Mace Status")) {
+                    boolean holding =
+                        mc.player.getMainHandItem().is(Items.MACE)
+                        || mc.player.getOffhandItem().is(Items.MACE);
+
+                    graphics.drawString(
+                        mc.font,
+                        holding ? "MACE EQUIPPED" : "MACE NOT EQUIPPED",
+                        8, y, holding ? BLUE : MUTED
+                    );
+                    y += 12;
+                }
+
+                if (enabled("Mace Cooldown")
+                    || enabled("Treffer-Timing-Hilfe")) {
+
+                    int cooldown = Math.round(
+                        mc.player.getAttackStrengthScale(0.0F) * 100
                     );
 
                     graphics.drawString(
                         mc.font,
-                        xyz,
-                        8, 20, 0xFF55B5FF
+                        "ATTACK RECOVERY  " + cooldown + "%",
+                        8, y, BLUE
+                    );
+                    y += 12;
+                }
+
+                if (enabled("Fallhöhe-Anzeige")) {
+                    graphics.drawString(
+                        mc.font,
+                        String.format(
+                            "FALL DISTANCE  %.1f",
+                            mc.player.fallDistance
+                        ),
+                        8, y, WHITE
+                    );
+                    y += 12;
+                }
+
+                if (enabled("Elytra-Status")) {
+                    graphics.drawString(
+                        mc.font,
+                        mc.player.isFallFlying()
+                            ? "ELYTRA  FLYING"
+                            : "ELYTRA  NOT FLYING",
+                        8, y, BLUE
+                    );
+                    y += 12;
+                }
+
+                if (enabled("Totem-Anzeige")
+                    || enabled("Inventarhilfe")) {
+
+                    int totems = mc.player.getInventory()
+                        .countItem(Items.TOTEM_OF_UNDYING);
+
+                    graphics.drawString(
+                        mc.font,
+                        "TOTEMS  " + totems,
+                        8, y,
+                        totems > 0 ? 0xFF55DD99 : 0xFFFF7777
                     );
                 }
             }
@@ -79,77 +240,63 @@ public class LarperClient implements ClientModInitializer {
     }
 
     private static class Module {
+
         String name;
         String category;
-        boolean enabled;
+        String description;
         boolean implemented;
+        boolean enabled;
 
-        Module(String name, String category,
-               boolean enabled, boolean implemented) {
+        Module(
+            String name,
+            String category,
+            String description,
+            boolean implemented,
+            boolean enabled
+        ) {
             this.name = name;
             this.category = category;
-            this.enabled = enabled;
+            this.description = description;
             this.implemented = implemented;
+            this.enabled = enabled;
         }
     }
 
     private static class LarperScreen extends Screen {
 
-        private final List<Module> modules = new ArrayList<>();
-        private String category = "HUD";
-        private Module selected = null;
-
         private final String[] categories = {
-            "Home", "Base Finder", "Player",
-            "Visuals", "Combat", "HUD", "Settings"
+            "Base Finder",
+            "Visuals",
+            "Player",
+            "Crystal",
+            "Mace",
+            "Inventory"
         };
+
+        private String category = "Crystal";
+        private Module selected;
+
+        private int left;
+        private int top;
+        private int panelWidth;
+        private int panelHeight;
+        private int sidebarWidth;
+        private int settingsWidth;
 
         LarperScreen() {
             super(Component.literal("LARPER CLIENT"));
+        }
 
-            modules.add(new Module(
-                "FPS HUD", "HUD", true, true
-            ));
-            modules.add(new Module(
-                "Coordinates HUD", "HUD", true, true
-            ));
+        private void layout() {
 
-            modules.add(new Module(
-                "Storage Finder", "Base Finder", false, false
-            ));
-            modules.add(new Module(
-                "Block Analyzer", "Base Finder", false, false
-            ));
-            modules.add(new Module(
-                "Chunk Analyzer", "Base Finder", false, false
-            ));
-            modules.add(new Module(
-                "Chest Counter", "Base Finder", false, false
-            ));
+            panelWidth = Math.max(300, Math.min(760, width - 16));
+            panelHeight = Math.max(240, Math.min(500, height - 16));
 
-            modules.add(new Module(
-                "Player Tracers", "Player", false, false
-            ));
-            modules.add(new Module(
-                "Nametags", "Player", false, false
-            ));
+            left = (width - panelWidth) / 2;
+            top = (height - panelHeight) / 2;
 
-            modules.add(new Module(
-                "Fullbright", "Visuals", false, false
-            ));
-            modules.add(new Module(
-                "Chunk Borders", "Visuals", false, false
-            ));
-            modules.add(new Module(
-                "Waypoints", "Visuals", false, false
-            ));
-
-            modules.add(new Module(
-                "Combat HUD", "Combat", false, false
-            ));
-            modules.add(new Module(
-                "Mace Cooldown Display", "Combat", false, false
-            ));
+            sidebarWidth = panelWidth < 540 ? 100 : 125;
+            settingsWidth = panelWidth < 540 ? 0 : 160;
         }
 
         @Override
@@ -159,143 +306,286 @@ public class LarperClient implements ClientModInitializer {
             int mouseY,
             float delta
         ) {
-            g.fill(0, 0, width, height, 0xCC050914);
 
-            int left = Math.max(12, (width - 820) / 2);
-            int top = Math.max(12, (height - 510) / 2);
+            layout();
+
+            g.fill(0, 0, width, height, 0xB9000000);
 
             // Main window
-            g.fill(left, top, left + 820, top + 510, 0xFF101A2B);
-            g.renderOutline(left, top, 820, 510, 0xFF168DFF);
+            g.fill(
+                left, top,
+                left + panelWidth,
+                top + panelHeight,
+                PANEL
+            );
+
+            g.renderOutline(
+                left, top,
+                panelWidth, panelHeight,
+                BLUE
+            );
 
             // Header
-            g.fill(left, top, left + 820, top + 65, 0xFF080F1D);
-            g.drawCenteredString(
-                font, "LARPER CLIENT",
-                left + 410, top + 18, 0xFF35A9FF
+            g.fill(
+                left, top,
+                left + panelWidth,
+                top + 44,
+                0xFF080D17
             );
+
+            g.fill(
+                left, top,
+                left + 3,
+                top + panelHeight,
+                BLUE
+            );
+
             g.drawString(
-                font, "FABRIC 1.21.11",
-                left + 690, top + 27, 0xFF8299B8
+                font,
+                "LARPER",
+                left + 15,
+                top + 12,
+                BLUE
+            );
+
+            g.drawString(
+                font,
+                "CLIENT",
+                left + 67,
+                top + 12,
+                WHITE
+            );
+
+            g.drawString(
+                font,
+                "1.21.11",
+                left + panelWidth - 65,
+                top + 15,
+                MUTED
             );
 
             // Sidebar
-            g.fill(left + 8, top + 75, left + 175, top + 500,
-                0xFF0B1423);
+            int sideX = left + 8;
+            int sideY = top + 52;
+
+            g.fill(
+                sideX, sideY,
+                sideX + sidebarWidth,
+                top + panelHeight - 10,
+                0xFF0B1320
+            );
+
+            g.drawString(
+                font,
+                "CATEGORIES",
+                sideX + 10,
+                sideY + 8,
+                MUTED
+            );
 
             for (int i = 0; i < categories.length; i++) {
-                int y = top + 90 + i * 48;
+
+                int y = sideY + 27 + i * 36;
                 boolean active = category.equals(categories[i]);
 
                 if (active) {
-                    g.fill(left + 15, y - 5, left + 166, y + 30,
-                        0xFF124A83);
-                    g.renderOutline(
-                        left + 15, y - 5, 151, 35, 0xFF168DFF
+                    g.fill(
+                        sideX + 5, y - 4,
+                        sideX + sidebarWidth - 5,
+                        y + 22,
+                        0xFF123C68
+                    );
+
+                    g.fill(
+                        sideX + 5, y - 4,
+                        sideX + 8,
+                        y + 22,
+                        BLUE
                     );
                 }
 
                 g.drawString(
-                    font, categories[i],
-                    left + 28, y + 5,
-                    active ? 0xFFFFFFFF : 0xFF9BB2D1
+                    font,
+                    categories[i],
+                    sideX + 14,
+                    y + 4,
+                    active ? WHITE : MUTED
                 );
             }
 
             // Module area
+            int contentX = left + sidebarWidth + 18;
+            int contentY = top + 61;
+
+            int contentRight =
+                left + panelWidth - settingsWidth - 12;
+
+            if (settingsWidth == 0) {
+                contentRight = left + panelWidth - 12;
+            }
+
+            int availableWidth = contentRight - contentX;
+
             g.drawString(
-                font, category.toUpperCase(),
-                left + 195, top + 85, 0xFF55B5FF
+                font,
+                category.toUpperCase(),
+                contentX,
+                contentY,
+                BLUE
+            );
+
+            g.drawString(
+                font,
+                "MODULES",
+                contentX,
+                contentY + 17,
+                MUTED
+            );
+
+            int cardY = contentY + 38;
+            int gap = 7;
+
+            int columns = availableWidth > 350 ? 2 : 1;
+
+            int cardWidth = Math.max(
+                80,
+                (availableWidth - (columns - 1) * gap) / columns
             );
 
             int index = 0;
 
-            for (Module module : modules) {
+            for (Module module : MODULES) {
+
                 if (!module.category.equals(category)) continue;
 
-                int col = index % 2;
-                int row = index / 2;
+                int col = index % columns;
+                int row = index / columns;
 
-                int x = left + 195 + col * 205;
-                int y = top + 115 + row * 65;
+                int x = contentX + col * (cardWidth + gap);
+                int y = cardY + row * 49;
 
-                g.fill(x, y, x + 192, y + 54, 0xFF18263B);
+                g.fill(
+                    x, y,
+                    x + cardWidth,
+                    y + 42,
+                    CARD
+                );
+
                 g.renderOutline(
-                    x, y, 192, 54,
-                    selected == module
-                        ? 0xFF35A9FF : 0xFF294766
-                );
-
-                g.drawString(
-                    font, module.name,
-                    x + 10, y + 10, 0xFFFFFFFF
-                );
-
-                String status = module.implemented
-                    ? (module.enabled ? "ON" : "OFF")
-                    : "SOON";
-
-                int color = module.implemented
-                    ? (module.enabled ? 0xFF35B8FF : 0xFF8293A9)
-                    : 0xFFFFB45C;
-
-                g.drawString(
-                    font, status,
-                    x + 145, y + 10, color
+                    x, y,
+                    cardWidth, 42,
+                    selected == module ? BLUE : 0xFF293C55
                 );
 
                 g.drawString(
                     font,
-                    module.implemented
-                        ? "Right-click: Settings"
-                        : "Not implemented yet",
-                    x + 10, y + 32, 0xFF8293A9
+                    module.name,
+                    x + 7,
+                    y + 7,
+                    WHITE
+                );
+
+                String status = module.implemented
+                    ? (module.enabled ? "ON" : "OFF")
+                    : "NOT READY";
+
+                int color = module.implemented
+                    ? (module.enabled ? BLUE : MUTED)
+                    : 0xFFFFB45C;
+
+                g.drawString(
+                    font,
+                    status,
+                    x + 7,
+                    y + 25,
+                    color
                 );
 
                 index++;
             }
 
-            // Settings panel
-            int sx = left + 615;
-            int sy = top + 115;
+            // Settings
+            if (settingsWidth > 0) {
 
-            g.fill(sx, sy, sx + 190, top + 475, 0xFF0A1424);
-            g.renderOutline(
-                sx, sy, 190, 360, 0xFF168DFF
-            );
+                int sx = left + panelWidth - settingsWidth - 8;
+                int sy = top + 58;
 
-            g.drawString(
-                font, "MODULE SETTINGS",
-                sx + 12, sy + 15, 0xFF55B5FF
-            );
-
-            if (selected == null) {
-                g.drawString(
-                    font, "Right-click a module",
-                    sx + 12, sy + 55, 0xFFFFFFFF
+                g.fill(
+                    sx, sy,
+                    sx + settingsWidth,
+                    top + panelHeight - 12,
+                    0xFF0A1220
                 );
-                g.drawString(
-                    font, "to open its settings.",
-                    sx + 12, sy + 72, 0xFF9BB2D1
-                );
-            } else {
-                g.drawString(
-                    font, selected.name,
-                    sx + 12, sy + 55, 0xFFFFFFFF
+
+                g.renderOutline(
+                    sx, sy,
+                    settingsWidth,
+                    panelHeight - 70,
+                    0xFF293C55
                 );
 
                 g.drawString(
                     font,
-                    selected.implemented
-                        ? "This module is available."
-                        : "This module is not ready yet.",
-                    sx + 12, sy + 82, 0xFF9BB2D1
+                    "MODULE INFO",
+                    sx + 10,
+                    sy + 12,
+                    BLUE
                 );
+
+                if (selected == null) {
+
+                    g.drawString(
+                        font,
+                        "Select a module",
+                        sx + 10,
+                        sy + 45,
+                        WHITE
+                    );
+
+                    g.drawString(
+                        font,
+                        "for details.",
+                        sx + 10,
+                        sy + 60,
+                        MUTED
+                    );
+
+                } else {
+
+                    g.drawString(
+                        font,
+                        selected.name,
+                        sx + 10,
+                        sy + 45,
+                        WHITE
+                    );
+
+                    g.drawString(
+                        font,
+                        selected.description,
+                        sx + 10,
+                        sy + 68,
+                        MUTED
+                    );
+
+                    g.drawString(
+                        font,
+                        selected.implemented
+                            ? "IMPLEMENTED"
+                            : "NOT IMPLEMENTED",
+                        sx + 10,
+                        sy + 120,
+                        selected.implemented ? BLUE : 0xFFFFB45C
+                    );
+                }
             }
 
             g.drawString(
-                font, "RIGHT SHIFT  -  CLOSE",
-                left + 20, top + 480, 0xFF55B5FF
+                font,
+                "RIGHT SHIFT  -  CLOSE",
+                left + 14,
+                top + panelHeight - 17,
+                MUTED
             );
 
             super.render(g, mouseX, mouseY, delta);
@@ -306,53 +596,71 @@ public class LarperClient implements ClientModInitializer {
             MouseButtonEvent event,
             boolean doubleClick
         ) {
+
+            layout();
+
             double mx = event.x();
             double my = event.y();
 
-            int left = Math.max(12, (width - 820) / 2);
-            int top = Math.max(12, (height - 510) / 2);
+            int sideX = left + 8;
+            int sideY = top + 52;
 
-            // Category selection
+            // Categories
             for (int i = 0; i < categories.length; i++) {
-                int y = top + 90 + i * 48;
 
-                if (mx >= left + 15 && mx <= left + 166
-                    && my >= y - 5 && my <= y + 30) {
+                int y = sideY + 27 + i * 36;
+
+                if (mx >= sideX + 5
+                    && mx <= sideX + sidebarWidth - 5
+                    && my >= y - 4
+                    && my <= y + 22) {
+
                     category = categories[i];
                     selected = null;
                     return true;
                 }
             }
 
-            // Module clicks
+            // Module cards
+            int contentX = left + sidebarWidth + 18;
+
+            int contentRight =
+                left + panelWidth - settingsWidth - 12;
+
+            if (settingsWidth == 0) {
+                contentRight = left + panelWidth - 12;
+            }
+
+            int availableWidth = contentRight - contentX;
+
+            int gap = 7;
+            int columns = availableWidth > 350 ? 2 : 1;
+
+            int cardWidth = Math.max(
+                80,
+                (availableWidth - (columns - 1) * gap) / columns
+            );
+
+            int cardY = top + 61 + 38;
             int index = 0;
 
-            for (Module module : modules) {
+            for (Module module : MODULES) {
+
                 if (!module.category.equals(category)) continue;
 
-                int col = index % 2;
-                int row = index / 2;
+                int col = index % columns;
+                int row = index / columns;
 
-                int x = left + 195 + col * 205;
-                int y = top + 115 + row * 65;
+                int x = contentX + col * (cardWidth + gap);
+                int y = cardY + row * 49;
 
-                if (mx >= x && mx <= x + 192
-                    && my >= y && my <= y + 54) {
+                if (mx >= x && mx <= x + cardWidth
+                    && my >= y && my <= y + 42) {
 
-                    if (event.button() == 1) {
-                        selected = module;
-                    } else if (event.button() == 0
-                        && module.implemented) {
+                    selected = module;
 
+                    if (event.button() == 0 && module.implemented) {
                         module.enabled = !module.enabled;
-
-                        if (module.name.equals("FPS HUD")) {
-                            showFPS = module.enabled;
-                        }
-
-                        if (module.name.equals("Coordinates HUD")) {
-                            showCoordinates = module.enabled;
-                        }
                     }
 
                     return true;
@@ -365,4 +673,3 @@ public class LarperClient implements ClientModInitializer {
         }
     }
 }
-
