@@ -1,0 +1,20 @@
+
+{
+  "schemaVersion": 1,
+  "id": "larper_client",
+  "version": "${version}",
+  "name": "LARPER CLIENT",
+  "description": "A lightweight client-side utility mod.",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "de.larper.client.LarperClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
