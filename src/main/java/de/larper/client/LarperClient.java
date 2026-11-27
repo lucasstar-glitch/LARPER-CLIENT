@@ -19,8 +19,8 @@ public class LarperClient implements ClientModInitializer {
         openMenu = KeyBindingHelper.registerKeyBinding(
             new KeyMapping(
                 "key.larper.open_menu",
-                GLFW.GLFW_KEY_RIGHT_SHIFT,
-                "category.larper"
+GLFW.GLFW_KEY_RIGHT_SHIFT,
+KeyMapping.Category.MISC
             )
         );
 
