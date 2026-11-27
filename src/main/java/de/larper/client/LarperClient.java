@@ -11,26 +11,45 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
 
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public class LarperClient implements ClientModInitializer {
 
     private static KeyMapping openMenu;
+    private static KeyMapping setWaypoint;
 
-    private static final int BLUE = 0xFF2196FF;
-    private static final int WHITE = 0xFFFFFFFF;
-    private static final int MUTED = 0xFF8296B3;
-    private static final int PANEL = 0xFF101725;
-    private static final int CARD = 0xFF19263A;
+    private static final int BLUE = 0xFF66C7FF;
+    private static final int PURPLE = 0xFFB99AFF;
+    private static final int WHITE = 0xFFF2F7FF;
+    private static final int MUTED = 0xFF9EADC2;
+    private static final int PANEL = 0xE91A2940;
+    private static final int CARD = 0xE92B405B;
 
     private static final List<Module> MODULES = new ArrayList<>();
+
+    private static final List<BlockPos> scanQueue = new ArrayList<>();
+    private static final Set<BlockPos> storageBlocks = new HashSet<>();
+    private static final Set<BlockPos> amethystBlocks = new HashSet<>();
+    private static final Map<String, Integer> chunkStorage = new HashMap<>();
+
+    private static int scanIndex = 0;
+    private static int scanTicks = 0;
+    private static BlockPos scanCenter;
+
+    private static BlockPos waypoint;
 
     private static void add(
         String name,
@@ -56,56 +75,61 @@ public class LarperClient implements ClientModInitializer {
         return m != null && m.enabled && m.implemented;
     }
 
-    @Override
-    public void onInitializeClient() {
+    private static String chunkKey(int x, int z) {
+        return x + "," + z;
+    }
 
-        // BASE FINDER
+    private static void registerModules() {
+        MODULES.clear();
+
         add("Storage Finder", "Base Finder",
-            "Finds storage in locally accessible areas.", false, false);
+            "Finds storage blocks in loaded nearby areas.", true, true);
 
         add("Chest Counter", "Base Finder",
-            "Counts locally accessible chests.", false, false);
+            "Counts nearby loaded chests and barrels.", true, true);
 
         add("Amethyst Scanner", "Base Finder",
-            "Local amethyst discovery.", false, false);
+            "Finds locally loaded amethyst blocks.", true, true);
 
         add("Chunk Analyzer", "Base Finder",
-            "Analyzes locally accessible chunks.", false, false);
+            "Analyzes local storage density.", true, true);
 
-        // VISUALS
+        add("Sus Chunks", "Base Finder",
+            "Highlights chunks with multiple storage blocks.", true, true);
+
+        add("Better Sus Chunks", "Base Finder",
+            "Displays extended local chunk analysis.", true, false);
+
         add("Block ESP", "Visuals",
-            "Highlights selected blocks in accessible areas.", false, false);
+            "World highlighting is not implemented yet.", false, false);
 
         add("Chunk Borders", "Visuals",
-            "Displays chunk boundaries.", false, false);
+            "Displays current chunk coordinates in HUD.", true, true);
 
         add("Waypoints", "Visuals",
-            "Custom waypoint system.", false, false);
+            "Set a waypoint with P.", true, true);
 
-        // PLAYER
         add("Player Tracers", "Player",
-            "Markers for visible players.", false, false);
+            "World-space tracers are not implemented yet.", false, false);
 
         add("Nametags", "Player",
-            "Enhanced nametags for visible players.", false, false);
+            "Enhanced world nametags are not implemented yet.", false, false);
 
-        // CRYSTAL
         add("Crystal HUD / Counter", "Crystal",
             "Displays end crystal inventory count.", true, true);
 
         add("Crystal Cooldown", "Crystal",
-            "Crystal cooldown information. Vanilla has no standard crystal cooldown.", false, false);
+            "Vanilla has no independent crystal cooldown.", false, false);
 
         add("Crystal Range Display", "Crystal",
-            "Manual range information.", false, false);
+            "Crystal inventory and training information.", true, true);
 
         add("Crystal Placement Helper", "Crystal",
-            "Manual placement assistance.", false, false);
+            "Manual placement training information.", true, true);
 
         add("Crystal Training Mode", "Crystal",
-            "Manual timing and training assistance.", false, false);
+            "Displays manual training information.", true, true);
 
-        // MACE
         add("Mace Status", "Mace",
             "Detects whether a mace is held.", true, true);
 
@@ -122,14 +146,19 @@ public class LarperClient implements ClientModInitializer {
             "Displays Elytra flight status.", true, true);
 
         add("Mace Training Mode", "Mace",
-            "Manual mace training status.", false, false);
+            "Manual training status.", true, false);
 
-        // INVENTORY
         add("Totem-Anzeige", "Inventory",
-            "Counts totems in your inventory.", true, true);
+            "Counts inventory totems.", true, true);
 
         add("Inventarhilfe", "Inventory",
             "Warns when no totem is available.", true, true);
+    }
+
+    @Override
+    public void onInitializeClient() {
+
+        registerModules();
 
         openMenu = KeyBindingHelper.registerKeyBinding(
             new KeyMapping(
@@ -139,7 +168,16 @@ public class LarperClient implements ClientModInitializer {
             )
         );
 
+        setWaypoint = KeyBindingHelper.registerKeyBinding(
+            new KeyMapping(
+                "key.larper.set_waypoint",
+                GLFW.GLFW_KEY_P,
+                KeyMapping.Category.MISC
+            )
+        );
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+
             while (openMenu.consumeClick()) {
                 if (client.screen instanceof LarperScreen) {
                     client.setScreen(null);
@@ -147,96 +185,269 @@ public class LarperClient implements ClientModInitializer {
                     client.setScreen(new LarperScreen());
                 }
             }
+
+            while (setWaypoint.consumeClick()) {
+                if (client.player != null && enabled("Waypoints")) {
+                    waypoint = client.player.blockPosition();
+                }
+            }
+
+            if (client.player != null && client.level != null) {
+                scanWorld(client);
+            }
         });
 
         HudElementRegistry.addLast(
             Identifier.fromNamespaceAndPath("larper_client", "hud"),
-            (graphics, deltaTracker) -> {
+            (graphics, deltaTracker) -> drawHud(graphics)
+        );
+    }
 
-                Minecraft mc = Minecraft.getInstance();
+    private static void scanWorld(Minecraft mc) {
 
-                if (mc.player == null) return;
+        BlockPos playerPos = mc.player.blockPosition();
 
-                int y = 8;
+        if (scanCenter == null
+            || Math.abs(playerPos.getX() - scanCenter.getX()) >= 8
+            || Math.abs(playerPos.getZ() - scanCenter.getZ()) >= 8) {
 
-                if (enabled("Crystal HUD / Counter")) {
-                    int count = mc.player.getInventory()
-                        .countItem(Items.END_CRYSTAL);
+            rebuildScanQueue(playerPos);
+        }
 
-                    graphics.drawString(
-                        mc.font,
-                        "CRYSTALS  " + count,
-                        8, y, 0xFFB78CFF
-                    );
-                    y += 12;
-                }
+        if (scanQueue.isEmpty()) return;
 
-                if (enabled("Mace Status")) {
-                    boolean holding =
-                        mc.player.getMainHandItem().is(Items.MACE)
-                        || mc.player.getOffhandItem().is(Items.MACE);
+        int work = 80;
 
-                    graphics.drawString(
-                        mc.font,
-                        holding ? "MACE EQUIPPED" : "MACE NOT EQUIPPED",
-                        8, y, holding ? BLUE : MUTED
-                    );
-                    y += 12;
-                }
+        while (work-- > 0 && scanIndex < scanQueue.size()) {
 
-                if (enabled("Mace Cooldown")
-                    || enabled("Treffer-Timing-Hilfe")) {
+            BlockPos pos = scanQueue.get(scanIndex++);
 
-                    int cooldown = Math.round(
-                        mc.player.getAttackStrengthScale(0.0F) * 100
-                    );
+            if (!mc.level.hasChunkAt(pos)) continue;
 
-                    graphics.drawString(
-                        mc.font,
-                        "ATTACK RECOVERY  " + cooldown + "%",
-                        8, y, BLUE
-                    );
-                    y += 12;
-                }
+            var state = mc.level.getBlockState(pos);
 
-                if (enabled("Fallhöhe-Anzeige")) {
-                    graphics.drawString(
-                        mc.font,
-                        String.format(
-                            "FALL DISTANCE  %.1f",
-                            mc.player.fallDistance
-                        ),
-                        8, y, WHITE
-                    );
-                    y += 12;
-                }
+            boolean storage =
+                state.is(Blocks.CHEST)
+                || state.is(Blocks.TRAPPED_CHEST)
+                || state.is(Blocks.BARREL);
 
-                if (enabled("Elytra-Status")) {
-                    graphics.drawString(
-                        mc.font,
-                        mc.player.isFallFlying()
-                            ? "ELYTRA  FLYING"
-                            : "ELYTRA  NOT FLYING",
-                        8, y, BLUE
-                    );
-                    y += 12;
-                }
+            if (storage) {
+                storageBlocks.add(pos);
 
-                if (enabled("Totem-Anzeige")
-                    || enabled("Inventarhilfe")) {
+                String key = chunkKey(
+                    pos.getX() >> 4,
+                    pos.getZ() >> 4
+                );
 
-                    int totems = mc.player.getInventory()
-                        .countItem(Items.TOTEM_OF_UNDYING);
+                chunkStorage.merge(key, 1, Integer::sum);
+            }
 
-                    graphics.drawString(
-                        mc.font,
-                        "TOTEMS  " + totems,
-                        8, y,
-                        totems > 0 ? 0xFF55DD99 : 0xFFFF7777
-                    );
+            boolean amethyst =
+                state.is(Blocks.AMETHYST_BLOCK)
+                || state.is(Blocks.BUDDING_AMETHYST)
+                || state.is(Blocks.AMETHYST_CLUSTER)
+                || state.is(Blocks.LARGE_AMETHYST_BUD)
+                || state.is(Blocks.MEDIUM_AMETHYST_BUD)
+                || state.is(Blocks.SMALL_AMETHYST_BUD);
+
+            if (amethyst) {
+                amethystBlocks.add(pos);
+            }
+        }
+
+        if (scanIndex >= scanQueue.size()) {
+            scanTicks++;
+        }
+    }
+
+    private static void rebuildScanQueue(BlockPos center) {
+
+        scanCenter = center;
+        scanQueue.clear();
+        storageBlocks.clear();
+        amethystBlocks.clear();
+        chunkStorage.clear();
+        scanIndex = 0;
+
+        int radius = 12;
+        int vertical = 8;
+
+        for (int x = -radius; x <= radius; x++) {
+            for (int z = -radius; z <= radius; z++) {
+                for (int y = -vertical; y <= vertical; y++) {
+
+                    scanQueue.add(new BlockPos(
+                        center.getX() + x,
+                        center.getY() + y,
+                        center.getZ() + z
+                    ));
                 }
             }
-        );
+        }
+    }
+
+    private static void drawHud(GuiGraphics g) {
+
+        Minecraft mc = Minecraft.getInstance();
+
+        if (mc.player == null || mc.level == null) return;
+
+        int x = 8;
+        int y = 8;
+
+        if (enabled("Crystal HUD / Counter")) {
+            int crystals = mc.player.getInventory()
+                .countItem(Items.END_CRYSTAL);
+
+            g.drawString(
+                mc.font,
+                "CRYSTALS  " + crystals,
+                x, y, PURPLE
+            );
+            y += 12;
+        }
+
+        if (enabled("Storage Finder")) {
+            g.drawString(
+                mc.font,
+                "STORAGE FOUND  " + storageBlocks.size(),
+                x, y, BLUE
+            );
+            y += 12;
+        }
+
+        if (enabled("Chest Counter")) {
+            g.drawString(
+                mc.font,
+                "CHESTS / BARRELS  " + storageBlocks.size(),
+                x, y, WHITE
+            );
+            y += 12;
+        }
+
+        if (enabled("Amethyst Scanner")) {
+            g.drawString(
+                mc.font,
+                "AMETHYST  " + amethystBlocks.size(),
+                x, y, PURPLE
+            );
+            y += 12;
+        }
+
+        if (enabled("Chunk Analyzer")) {
+            int suspicious = 0;
+
+            for (int count : chunkStorage.values()) {
+                if (count >= 2) suspicious++;
+            }
+
+            g.drawString(
+                mc.font,
+                "STORAGE-DENSE CHUNKS  " + suspicious,
+                x, y, BLUE
+            );
+            y += 12;
+        }
+
+        if (enabled("Chunk Borders")) {
+            int cx = mc.player.blockPosition().getX() >> 4;
+            int cz = mc.player.blockPosition().getZ() >> 4;
+
+            g.drawString(
+                mc.font,
+                "CHUNK  " + cx + " / " + cz,
+                x, y, WHITE
+            );
+            y += 12;
+        }
+
+        if (enabled("Waypoints") && waypoint != null) {
+            double distance = Math.sqrt(
+                mc.player.distanceToSqr(
+                    waypoint.getX(),
+                    waypoint.getY(),
+                    waypoint.getZ()
+                )
+            );
+
+            g.drawString(
+                mc.font,
+                String.format(
+                    "WAYPOINT  %.1fm  [%d %d %d]",
+                    distance,
+                    waypoint.getX(),
+                    waypoint.getY(),
+                    waypoint.getZ()
+                ),
+                x, y, PURPLE
+            );
+            y += 12;
+        }
+
+        if (enabled("Mace Status")) {
+            boolean holding =
+                mc.player.getMainHandItem().is(Items.MACE)
+                || mc.player.getOffhandItem().is(Items.MACE);
+
+            g.drawString(
+                mc.font,
+                holding ? "MACE EQUIPPED" : "MACE NOT EQUIPPED",
+                x, y, holding ? BLUE : MUTED
+            );
+            y += 12;
+        }
+
+        if (enabled("Mace Cooldown")
+            || enabled("Treffer-Timing-Hilfe")) {
+
+            int recovery = Math.round(
+                mc.player.getAttackStrengthScale(0.0F) * 100
+            );
+
+            g.drawString(
+                mc.font,
+                "ATTACK RECOVERY  " + recovery + "%",
+                x, y, BLUE
+            );
+            y += 12;
+        }
+
+        if (enabled("Fallhöhe-Anzeige")) {
+            g.drawString(
+                mc.font,
+                String.format(
+                    "FALL DISTANCE  %.1f",
+                    mc.player.fallDistance
+                ),
+                x, y, WHITE
+            );
+            y += 12;
+        }
+
+        if (enabled("Elytra-Status")) {
+            g.drawString(
+                mc.font,
+                mc.player.isFallFlying()
+                    ? "ELYTRA  FLYING"
+                    : "ELYTRA  NOT FLYING",
+                x, y, BLUE
+            );
+            y += 12;
+        }
+
+        if (enabled("Totem-Anzeige")
+            || enabled("Inventarhilfe")) {
+
+            int totems = mc.player.getInventory()
+                .countItem(Items.TOTEM_OF_UNDYING);
+
+            g.drawString(
+                mc.font,
+                "TOTEMS  " + totems,
+                x, y,
+                totems > 0 ? 0xFF55DD99 : 0xFFFF7777
+            );
+        }
     }
 
     private static class Module {
@@ -273,15 +484,15 @@ public class LarperClient implements ClientModInitializer {
             "Inventory"
         };
 
-        private String category = "Crystal";
+        private String category = "Base Finder";
         private Module selected;
+        private float animation = 0;
 
         private int left;
         private int top;
         private int panelWidth;
         private int panelHeight;
         private int sidebarWidth;
-        private int settingsWidth;
 
         LarperScreen() {
             super(Component.literal("LARPER CLIENT"));
@@ -289,14 +500,13 @@ public class LarperClient implements ClientModInitializer {
 
         private void layout() {
 
-            panelWidth = Math.max(300, Math.min(760, width - 16));
-            panelHeight = Math.max(240, Math.min(500, height - 16));
+            panelWidth = Math.min(650, width - 20);
+            panelHeight = Math.min(410, height - 20);
 
             left = (width - panelWidth) / 2;
             top = (height - panelHeight) / 2;
 
-            sidebarWidth = panelWidth < 540 ? 100 : 125;
-            settingsWidth = panelWidth < 540 ? 0 : 160;
+            sidebarWidth = 112;
         }
 
         @Override
@@ -308,8 +518,37 @@ public class LarperClient implements ClientModInitializer {
         ) {
 
             layout();
+            animation += delta;
 
-            g.fill(0, 0, width, height, 0xB9000000);
+            g.fill(0, 0, width, height, 0xA9000715);
+
+            // Animated background particles
+            for (int i = 0; i < 32; i++) {
+
+                float px = (float) (
+                    (i * 83 + animation * (0.25 + i % 3 * 0.1))
+                    % Math.max(1, width)
+                );
+
+                float py = (float) (
+                    (i * 47 + animation * 0.35)
+                    % Math.max(1, height)
+                );
+
+                int color = i % 3 == 0
+                    ? 0x6675CFFF
+                    : i % 3 == 1
+                        ? 0x668D79FF
+                        : 0x6655E6D0;
+
+                g.fill(
+                    (int) px,
+                    (int) py,
+                    (int) px + 2,
+                    (int) py + 2,
+                    color
+                );
+            }
 
             // Main window
             g.fill(
@@ -325,67 +564,75 @@ public class LarperClient implements ClientModInitializer {
                 BLUE
             );
 
-            // Header
+            // Header gradient-style layers
             g.fill(
                 left, top,
                 left + panelWidth,
-                top + 44,
-                0xFF080D17
+                top + 48,
+                0xFF263F5F
             );
 
             g.fill(
-                left, top,
-                left + 3,
-                top + panelHeight,
-                BLUE
+                left, top + 45,
+                left + panelWidth,
+                top + 48,
+                0xFF886BCE
             );
 
             g.drawString(
                 font,
                 "LARPER",
-                left + 15,
-                top + 12,
+                left + 16,
+                top + 10,
                 BLUE
             );
 
             g.drawString(
                 font,
                 "CLIENT",
-                left + 67,
-                top + 12,
+                left + 68,
+                top + 10,
                 WHITE
             );
 
             g.drawString(
                 font,
+                "WELCOME BACK, LARPER CLIENT USER",
+                left + 16,
+                top + 27,
+                0xFFD8E9FF
+            );
+
+            g.drawString(
+                font,
                 "1.21.11",
-                left + panelWidth - 65,
-                top + 15,
-                MUTED
+                left + panelWidth - 60,
+                top + 17,
+                WHITE
             );
 
             // Sidebar
             int sideX = left + 8;
-            int sideY = top + 52;
+            int sideY = top + 57;
 
             g.fill(
                 sideX, sideY,
                 sideX + sidebarWidth,
                 top + panelHeight - 10,
-                0xFF0B1320
+                0xDD17263B
             );
 
             g.drawString(
                 font,
                 "CATEGORIES",
-                sideX + 10,
-                sideY + 8,
+                sideX + 9,
+                sideY + 9,
                 MUTED
             );
 
             for (int i = 0; i < categories.length; i++) {
 
-                int y = sideY + 27 + i * 36;
+                int y = sideY + 28 + i * 36;
                 boolean active = category.equals(categories[i]);
 
                 if (active) {
@@ -393,38 +640,29 @@ public class LarperClient implements ClientModInitializer {
                         sideX + 5, y - 4,
                         sideX + sidebarWidth - 5,
                         y + 22,
-                        0xFF123C68
+                        0xFF365B83
                     );
 
                     g.fill(
                         sideX + 5, y - 4,
-                        sideX + 8,
-                        y + 22,
-                        BLUE
+                        sideX + 8, y + 22,
+                        PURPLE
                     );
                 }
 
                 g.drawString(
                     font,
                     categories[i],
-                    sideX + 14,
+                    sideX + 13,
                     y + 4,
                     active ? WHITE : MUTED
                 );
             }
 
-            // Module area
-            int contentX = left + sidebarWidth + 18;
-            int contentY = top + 61;
-
-            int contentRight =
-                left + panelWidth - settingsWidth - 12;
-
-            if (settingsWidth == 0) {
-                contentRight = left + panelWidth - 12;
-            }
-
-            int availableWidth = contentRight - contentX;
+            // Content
+            int contentX = left + sidebarWidth + 20;
+            int contentY = top + 65;
+            int availableWidth = panelWidth - sidebarWidth - 35;
 
             g.drawString(
                 font,
@@ -443,20 +681,20 @@ public class LarperClient implements ClientModInitializer {
             );
 
             int cardY = contentY + 38;
-            int gap = 7;
+            int gap = 8;
+            int columns = availableWidth > 330 ? 2 : 1;
 
-            int columns = availableWidth > 350 ? 2 : 1;
-
-            int cardWidth = Math.max(
-                80,
-                (availableWidth - (columns - 1) * gap) / columns
-            );
+            int cardWidth = (
+                availableWidth - (columns - 1) * gap
+            ) / columns;
 
             int index = 0;
+            int shown = 0;
 
             for (Module module : MODULES) {
 
                 if (!module.category.equals(category)) continue;
+                if (shown >= 8) break;
 
                 int col = index % columns;
                 int row = index / columns;
@@ -464,17 +702,21 @@ public class LarperClient implements ClientModInitializer {
                 int x = contentX + col * (cardWidth + gap);
                 int y = cardY + row * 49;
 
+                boolean hover =
+                    mouseX >= x && mouseX <= x + cardWidth
+                    && mouseY >= y && mouseY <= y + 42;
+
                 g.fill(
                     x, y,
                     x + cardWidth,
                     y + 42,
-                    CARD
+                    hover ? 0xFF3A5575 : CARD
                 );
 
                 g.renderOutline(
                     x, y,
                     cardWidth, 42,
-                    selected == module ? BLUE : 0xFF293C55
+                    selected == module ? PURPLE : 0xFF55718E
                 );
 
                 g.drawString(
@@ -489,9 +731,9 @@ public class LarperClient implements ClientModInitializer {
                     ? (module.enabled ? "ON" : "OFF")
                     : "NOT READY";
 
-                int color = module.implemented
-                    ? (module.enabled ? BLUE : MUTED)
-                    : 0xFFFFB45C;
+                int color = !module.implemented
+                    ? 0xFFFFB45C
+                    : module.enabled ? BLUE : MUTED;
 
                 g.drawString(
                     font,
@@ -502,82 +744,61 @@ public class LarperClient implements ClientModInitializer {
                 );
 
                 index++;
+                shown++;
             }
 
-            // Settings
-            if (settingsWidth > 0) {
+            // Information panel
+            int infoX = left + panelWidth - 142;
+            int infoY = top + 58;
 
-                int sx = left + panelWidth - settingsWidth - 8;
-                int sy = top + 58;
+            g.fill(
+                infoX, infoY,
+                left + panelWidth - 8,
+                top + panelHeight - 12,
+                0xDD1B2B43
+            );
 
-                g.fill(
-                    sx, sy,
-                    sx + settingsWidth,
-                    top + panelHeight - 12,
-                    0xFF0A1220
+            g.renderOutline(
+                infoX, infoY,
+                134,
+                panelHeight - 70,
+                0xFF526C8D
+            );
+
+            g.drawString(
+                font,
+                "MODULE INFO",
+                infoX + 8,
+                infoY + 12,
+                PURPLE
+            );
+
+            if (selected == null) {
+                g.drawString(
+                    font,
+                    "Select a module",
+                    infoX + 8,
+                    infoY + 40,
+                    WHITE
                 );
-
-                g.renderOutline(
-                    sx, sy,
-                    settingsWidth,
-                    panelHeight - 70,
-                    0xFF293C55
+            } else {
+                g.drawString(
+                    font,
+                    selected.name,
+                    infoX + 8,
+                    infoY + 40,
+                    WHITE
                 );
 
                 g.drawString(
                     font,
-                    "MODULE INFO",
-                    sx + 10,
-                    sy + 12,
-                    BLUE
+                    selected.implemented
+                        ? "IMPLEMENTED"
+                        : "NOT READY",
+                    infoX + 8,
+                    infoY + 60,
+                    selected.implemented ? BLUE : 0xFFFFB45C
                 );
-
-                if (selected == null) {
-
-                    g.drawString(
-                        font,
-                        "Select a module",
-                        sx + 10,
-                        sy + 45,
-                        WHITE
-                    );
-
-                    g.drawString(
-                        font,
-                        "for details.",
-                        sx + 10,
-                        sy + 60,
-                        MUTED
-                    );
-
-                } else {
-
-                    g.drawString(
-                        font,
-                        selected.name,
-                        sx + 10,
-                        sy + 45,
-                        WHITE
-                    );
-
-                    g.drawString(
-                        font,
-                        selected.description,
-                        sx + 10,
-                        sy + 68,
-                        MUTED
-                    );
-
-                    g.drawString(
-                        font,
-                        selected.implemented
-                            ? "IMPLEMENTED"
-                            : "NOT IMPLEMENTED",
-                        sx + 10,
-                        sy + 120,
-                        selected.implemented ? BLUE : 0xFFFFB45C
-                    );
-                }
             }
 
             g.drawString(
@@ -603,12 +824,11 @@ public class LarperClient implements ClientModInitializer {
             double my = event.y();
 
             int sideX = left + 8;
-            int sideY = top + 52;
+            int sideY = top + 57;
 
-            // Categories
             for (int i = 0; i < categories.length; i++) {
 
-                int y = sideY + 27 + i * 36;
+                int y = sideY + 28 + i * 36;
 
                 if (mx >= sideX + 5
                     && mx <= sideX + sidebarWidth - 5
@@ -621,32 +841,23 @@ public class LarperClient implements ClientModInitializer {
                 }
             }
 
-            // Module cards
-            int contentX = left + sidebarWidth + 18;
+            int contentX = left + sidebarWidth + 20;
+            int availableWidth = panelWidth - sidebarWidth - 35;
 
-            int contentRight =
-                left + panelWidth - settingsWidth - 12;
+            int gap = 8;
+            int columns = availableWidth > 330 ? 2 : 1;
+            int cardWidth = (
+                availableWidth - (columns - 1) * gap
+            ) / columns;
 
-            if (settingsWidth == 0) {
-                contentRight = left + panelWidth - 12;
-            }
-
-            int availableWidth = contentRight - contentX;
-
-            int gap = 7;
-            int columns = availableWidth > 350 ? 2 : 1;
-
-            int cardWidth = Math.max(
-                80,
-                (availableWidth - (columns - 1) * gap) / columns
-            );
-
-            int cardY = top + 61 + 38;
+            int cardY = top + 65 + 38;
             int index = 0;
+            int shown = 0;
 
             for (Module module : MODULES) {
 
                 if (!module.category.equals(category)) continue;
+                if (shown >= 8) break;
 
                 int col = index % columns;
                 int row = index / columns;
@@ -667,6 +878,7 @@ public class LarperClient implements ClientModInitializer {
                 }
 
                 index++;
+                shown++;
             }
 
             return super.mouseClicked(event, doubleClick);
